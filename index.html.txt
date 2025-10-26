@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Adventure of Élo</title>
+<style>
+  body { background: #222; margin:0; overflow:hidden; font-family:sans-serif; }
+  canvas { display:block; margin:10px auto; }
+  #combatContainer {
+    position:absolute; top:200px; left:100px; width:400px; height:150px; display:none;
+    z-index:20; background:rgba(0,0,0,0.7); border:3px solid white; text-align:center;
+    color:white; padding-top:10px;
+  }
+  #messagefinAprèsBossFinal, #messageDeDébut {
+      position: absolute;
+      top: 30%;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0, 0, 0, 0.7);
+      color: white;
+      font-size: 18px;
+      padding: 12px 20px;
+      border-radius: 10px;
+      z-index: 30;
+      font-family: sans-serif;
+      display: none;
+      width: 60%;
+      text-align: center;
+  }
+    
+  .barre { position:relative; width:300px; height:30px; background-color:#777; margin:20px auto; }
+  .zoneVerte { position:absolute; width:60px; height:100%; background-color:limegreen; }
+  .curseur { position:absolute; top:-10px; width:4px; height:50px; background-color:red; }
+</style>
+</head>
+<body>
+
+<canvas id="jeu" width="500" height="600"></canvas>
+
+<div id="combatContainer">
+  <h3>Combat du Boss !</h3>
+  
+  <div class="barre">
+    <div class="zoneVerte" id="zoneVerte" style="left:120px;"></div>
+    <div class="curseur" id="curseur" style="left:0px;"></div>
+  </div>
+  <p id="resultatCombat"></p>
+</div>
+
+<div id="messagefinAprèsBossFinal"></div>
+<div id="messageDeDébut"></div>
+
+<script>
+const canvas = document.getElementById("jeu");
+const ctx = canvas.getContext("2d");
+const TAILLE_BLOC = 25;
+const DECALAGE_X = 130;
+const DECALAGE_Y = 350;
+let PV = 50;
+
+let pieceActuelle = 0;
+let élo = { x: 0, y: 0 };
+
+const imageFond = new Image();
+imageFond.src = "elo_game_jam.jpg"; // nom exact du fichier téléchargé
+
+const imageBoss = new Image();
+imageBoss.src = "hotel_dash_Lou.jpg"; // idem
+
+// --- Donjons / pièces ---
+const donjon1 = [
+  [ [1,0,0,0,1,1,0,0,1,1],[1,1,1,1,1,1,1,1,1,0],[0,1,0,0,0,0,0,0,0,0],[0,1,0,1,1,1,0,1,1,0],[0,1,0,0,1,1,1,1,1,0],[0,1,0,1,1,1,1,1,1,0],[0,1,1,1,1,0,0,0,1,0],[0,1,0,1,1,1,0,1,1,0],[0,0,0,0,1,0,0,0,1,1],[0,1,1,1,1,1,1,1,1,1] ],
+  [ [1,0,0,0,1,1,0,0,0,0],[1,1,1,1,1,1,1,1,1,0],[0,1,1,0,0,0,0,0,0,0],[0,1,0,1,1,1,1,0,1,0],[0,1,0,1,0,0,1,0,1,0],[0,1,0,1,0,1,1,0,1,0],[0,1,0,1,0,0,0,0,1,0],[0,1,0,0,0,1,1,1,1,0],[0,1,1,1,1,1,0,0,0,0],[0,0,0,0,1,1,0,1,1,1] ]
+];
+
+const donjon2 = [
+  [ [1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1],[1,0,0,1,1,0,1,0,1,1],[1,1,1,1,1,1,1,1,1,1],[1,0,1,0,1,0,1,0,1,1],[1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1] ]
+];
+
+const chateau = [ [1,1,1,1,1,1,1,1,1,1],[1,1,1,0,0,0,0,1,1,1],[1,1,1,1,1,1,0,1,1,1],[1,1,1,0,0,0,0,1,1,1],[1,1,1,1,1,1,1,1,1,1] ];
+
+const pieces = [...donjon1,...donjon2,chateau];
+
+// --- Portes ---
+const portes = [
+  { salle: 0, x:4, y:9, destination:1, newX:1, newY:1, ouverte:true },
+  { salle: 0, x:4, y:0, destination:2, newX:1, newY:1, ouverte:true },
+  { salle: 1, x:4, y:0, destination:0, newX:4, newY:8, ouverte:true },
+  { salle: 2, x:4, y:0, destination:0, newX:4, newY:8, ouverte:true },
+  { salle: 2, x:4, y:4, destination:3, newX:2, newY:3, ouverte:false } // Château
+];
+
+// --- Boss ---
+const bosses = [
+  { salle:1, x:2, y:2, actif:false, vaincu:false },
+  { salle:2, x:4, y:2, actif:false, vaincu:false }, 
+  { salle:3, x:4, y:2, actif:false, vaincu:false } 
+];
+
+// --- Ennemis ---
+let enemies = [
+  { salle:0, x:1, y:4, minY:3, maxY:8, direction:1, type:"updown" },
+  { salle:0, x:5, y:6, minX:3, maxX:8, direction:1, type:"leftright" },
+  { salle:1, x:5, y:1, minX:3, maxX:8, direction:1, type:"leftright" }, 
+  { salle:4, x:4, y:4, minY:3, maxY:8, direction:1, type:"updown" }
+  
+];
+
+// --- DESSIN ---
+function dessinerBloc(x,y,salle){
+  const px=x*TAILLE_BLOC+DECALAGE_X;
+  const py=y*TAILLE_BLOC+DECALAGE_Y;
+  ctx.fillStyle = salle[y][x]===1?"#777":"#222";
+  ctx.fillRect(px,py,TAILLE_BLOC,TAILLE_BLOC);
+}
+function dessinerBoss(x,y){
+  const px=x*TAILLE_BLOC+DECALAGE_X;
+  const py=y*TAILLE_BLOC+DECALAGE_Y;
+  ctx.drawImage(imageBoss,px,py,TAILLE_BLOC,TAILLE_BLOC);
+}
+function dessinerÉlo(x,y){
+  const cx=x*TAILLE_BLOC+DECALAGE_X+TAILLE_BLOC/2;
+  const cy=y*TAILLE_BLOC+DECALAGE_Y+TAILLE_BLOC/2;
+  ctx.fillStyle="blue";
+  ctx.beginPath();
+  ctx.arc(cx,cy,TAILLE_BLOC/2,0,Math.PI*2);
+  ctx.fill();
+}
+function dessinerPortes(){
+  portes.forEach(p=>{
+    if(p.salle===pieceActuelle && p.ouverte){
+      const px=p.x*TAILLE_BLOC+DECALAGE_X;
+      const py=p.y*TAILLE_BLOC+DECALAGE_Y;
+      ctx.fillStyle="orange";
+      ctx.fillRect(px,py,TAILLE_BLOC,TAILLE_BLOC);
+    }
+  });
+}
+
+// --- COMBAT ---
+function lancerCombat(boss){
+  boss.actif=true;
+  const combatDiv=document.getElementById("combatContainer");
+  const curseur=document.getElementById("curseur");
+  const resultat=document.getElementById("resultatCombat");
+
+  combatDiv.style.display="block";
+  resultat.textContent="";
+
+  let position=0;
+  let direction=1;
+  let interval=setInterval(()=>{
+    position+=8*direction;
+    if(position>300||position<0) direction*=-1;
+    curseur.style.left=position+"px";
+  },30);
+
+  function espace(e){
+    if(e.code==="Space"){
+      clearInterval(interval);
+      const curseurPos=parseInt(curseur.style.left);
+      const zoneVerte=document.getElementById("zoneVerte");
+      const zoneMin=parseInt(zoneVerte.style.left);
+      const zoneMax=zoneMin+60;
+      if(curseurPos>=zoneMin && curseurPos<=zoneMax){
+        resultat.textContent="🎉 Boss vaincu !";
+        boss.vaincu=true;
+
+        if(bosses[0].vaincu && bosses[1].vaincu){
+          portes.forEach(p=>{ if(p.destination===3) p.ouverte=true; });
+        }
+
+        if (boss === bosses[2]) {
+          setTimeout(afficherTexteProgressif, 1500);
+        }
+
+      } else {
+        resultat.textContent="💀 Raté !";
+      }
+      setTimeout(()=>{
+        combatDiv.style.display="none";
+        boss.actif=false;
+        document.removeEventListener("keydown",espace);
+        update();
+      },1500);
+    }
+  }
+
+  document.addEventListener("keydown",espace);
+}
+
+function verifierBossCombat(){
+  bosses.forEach(b=>{
+    if(b.salle===pieceActuelle && !b.actif && !b.vaincu && élo.x===b.x && élo.y===b.y){
+      lancerCombat(b);
+    }
+  });
+}
+
+// --- ENNEMIS ---
+function moveEnemies(){
+  enemies.forEach(e=>{
+    if(e.salle===pieceActuelle){
+      if(e.type==="updown"){ e.y+=e.direction; if(e.y>e.maxY||e.y<e.minY) e.direction*=-1; }
+      else if(e.type==="leftright"){ e.x+=e.direction; if(e.x>e.maxX||e.x<e.minX) e.direction*=-1; }
+
+      if(e.x===élo.x && e.y===élo.y){
+        PV--;
+        alert(" Élo touché ! PV restant: "+PV);
+        if(PV<=0){ PV=40; pieceActuelle=0; élo={x:0,y:0}; alert("Retour au début !"); }
+      }
+    }
+  });
+}
+
+// --- UPDATE ---
+let bgOpacity = 0;
+function update(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  let bossSurCase = bosses.find(b => b.salle === pieceActuelle && b.x === élo.x && b.y === élo.y && !b.vaincu);
+
+  if(bossSurCase){
+    bgOpacity += 0.05;
+    if(bgOpacity>1) bgOpacity=1;
+  } else {
+    bgOpacity -= 0.05;
+    if(bgOpacity<0) bgOpacity=0;
+  }
+
+  ctx.globalAlpha = 1 - bgOpacity;
+  ctx.drawImage(imageFond,0,0,canvas.width,canvas.height);
+
+  ctx.globalAlpha = bgOpacity;
+  ctx.drawImage(imageBoss,0,0,canvas.width,canvas.height);
+
+  ctx.globalAlpha = 1;
+
+  const salle = pieces[pieceActuelle];
+  for(let y=0;y<salle.length;y++){
+    for(let x=0;x<salle[y].length;x++){
+      dessinerBloc(x,y,salle);
+    }
+  }
+
+  dessinerPortes();
+  bosses.forEach(b=>{ if(b.salle===pieceActuelle && !b.vaincu) dessinerBoss(b.x,b.y); });
+  dessinerÉlo(élo.x,élo.y);
+
+  moveEnemies();
+  enemies.forEach(e=>{
+    if(e.salle===pieceActuelle){
+      const px=e.x*TAILLE_BLOC+DECALAGE_X;
+      const py=e.y*TAILLE_BLOC+DECALAGE_Y;
+      ctx.fillStyle="red";
+      ctx.fillRect(px,py,TAILLE_BLOC,TAILLE_BLOC);
+    }
+  });
+}
+
+setInterval(update,200);
+
+// --- DEPLACEMENT JOUEUR ---
+document.addEventListener("keydown", e => {
+  let nx = élo.x;
+  let ny = élo.y;
+  const salle = pieces[pieceActuelle];
+
+  if(e.key === "ArrowUp") ny--;
+  else if(e.key === "ArrowDown") ny++;
+  else if(e.key === "ArrowLeft") nx--;
+  else if(e.key === "ArrowRight") nx++;
+
+  if(nx >= 0 && ny >= 0 && ny < salle.length && nx < salle[0].length && salle[ny][nx] === 1){
+    élo.x = nx;
+    élo.y = ny;
+
+    // 🔴 Perte de PV à chaque déplacement nanto c'est TON idée. hihi..
+    PV--;
+    if(PV <= 0){
+      PV = 40; // reset PV
+      pieceActuelle = 0; // retour au début a la première pièce 
+      élo = {x:0, y:0};
+      alert("t'es mort, t'as pu de tuile pour avancer !");
+    }
+  }
+
+  // Vérifier portes
+  portes.forEach(p => {
+    if(p.salle === pieceActuelle && p.ouverte && élo.x === p.x && élo.y === p.y){
+      pieceActuelle = p.destination;
+      élo.x = p.newX;
+      élo.y = p.newY;
+    }
+  });
+
+  verifierBossCombat();
+  update();
+});
+
+// --- TEXTE FINAL apprait avoir vaincu le boss---
+function afficherTexteProgressif(){
+  const div = document.getElementById("messagefinAprèsBossFinal");
+  const texte = "merci de m'avoir sauver mais je ne suis pas le roi juste le bouffon du roi et ou est le roi?, ben le serait si les dev l'avait mis hihi !";
+  let index = 0;
+  div.style.display="block";
+  div.innerHTML="";
+  const interval = setInterval(()=>{
+    div.innerHTML += texte[index];
+    index++;
+    if(index>=texte.length){ clearInterval(interval); }
+  },50);
+}
+
+// --- TEXTE DE DEBUT ---
+function afficherMessageDeDebut(){
+  const div = document.getElementById("messageDeDébut");
+  const texteDebut = "à l'aiiide liberer moi je vous le dit que je suis le roi!! arrête un peu de mentir  je vais juste te cuire sur le barbecue et te manger. à l'aiiide!";
+  let index = 0;
+  div.style.display="block";
+  div.innerHTML="";
+  const interval = setInterval(()=>{
+    div.innerHTML += texteDebut[index];
+    index++;
+    if(index>=texteDebut.length){
+      clearInterval(interval);
+      setTimeout(()=>{ div.style.display="none"; }, 3000);
+    }
+  },50);
+}
+
+// --- LANCEMENT ---
+afficherMessageDeDebut();
+</script>
+</body>
+</html>
